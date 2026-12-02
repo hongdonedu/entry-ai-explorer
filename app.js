@@ -15,7 +15,7 @@ const fmt = s => esc(s)
 const KEY = 'entry-ai-explorer-v1';
 let S = {};
 try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { S = {}; }
-S = Object.assign({ name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, plan: {}, big: false }, S);
+S = Object.assign({ name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, sent: {}, plan: {}, big: false }, S);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 저장을 못 해도 수업은 계속돼요 */ } };
 
 const MAP = Object.fromEntries(MISSIONS.map(m => [m.id, m]));
@@ -42,6 +42,32 @@ const DB = (() => {
   }));
   return { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)), clear: () => tx('readwrite', s => s.clear()) };
 })();
+
+/* ───── 선생님 서버 (구글 시트·드라이브) ───── */
+const API = window.EAE_API || '', SHEET_URL = window.EAE_SHEET || '';
+async function api(body) {
+  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+  return r.json();
+}
+const pendingSend = mid => !!(API && S.caps[mid] && !(S.sent[mid] >= S.caps[mid]));
+function thumbOf(dataUrl) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => { const c = document.createElement('canvas'); c.width = 240; c.height = Math.round(im.naturalHeight * 240 / im.naturalWidth); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.6)); };
+    im.onerror = rej; im.src = dataUrl;
+  });
+}
+async function sendCap(mid) {
+  if (!API || !S.cls || !S.num || !S.name) return false;
+  let rec = null;
+  try { rec = await DB.get(mid); } catch (e) { /* 넘어가요 */ }
+  if (!rec || !rec.img) return false;
+  const r = await api({ a: 'up', cls: S.cls, num: S.num, name: S.name, mid, img: rec.img, thumb: rec.thumb || await thumbOf(rec.img) });
+  if (!r.ok) throw new Error(r.error || '보내기 실패');
+  S.sent[mid] = Date.now(); save();
+  return true;
+}
+async function flushSends() { for (const m of MISSIONS) if (pendingSend(m.id)) { try { await sendCap(m.id); } catch (e) { /* 다음에 다시 보내요 */ } } }
 
 /* ───── 엔트리 블록 그리기 ───── */
 function inl(s) {
@@ -350,24 +376,33 @@ function viewMission(m) {
 /* ───── 실습 화면 올리기 (Ctrl + V) ───── */
 function capHTML() {
   return `<section class="card" id="capCard"><h3><span class="sec-no">📸</span>실습 화면 올리기</h3>
-    <p class="muted">방금 만든 화면을 캡처한 다음, 이 화면에서 <span class="ui">Ctrl</span> + <span class="ui">V</span> 를 눌러 붙여 넣으세요. 올려야 완료 도장을 받을 수 있어요.</p>
+    <p class="muted">방금 만든 화면을 캡처한 다음, 이 화면에서 <span class="ui">Ctrl</span> + <span class="ui">V</span> 를 눌러 붙여 넣으세요. 올려야 완료 도장을 받을 수 있고, 올린 화면은 선생님이 볼 수 있어요.</p>
     <p class="tiny" style="margin:4px 0 10px">캡처하는 법: 윈도우는 Win + Shift + S, 크롬북은 Ctrl + Shift + 창 전환 키로 영역을 고르면 저절로 복사돼요.</p>
     <div class="drop" id="capDrop" tabindex="0"></div>
-    <div class="row" style="margin-top:10px"><label class="btn small">📁 파일로 올리기<input type="file" id="capFile" accept="image/*" hidden></label><button class="btn small" id="capDel" hidden>🗑️ 지우고 다시 올리기</button><span class="tiny" id="capMsg"></span></div></section>`;
+    <div class="row" style="margin-top:10px"><label class="btn small">📁 파일로 올리기<input type="file" id="capFile" accept="image/*" hidden></label><button class="btn small" id="capDel" hidden>🗑️ 지우고 다시 올리기</button><button class="btn small sun" id="capRetry" hidden>📨 선생님께 다시 보내기</button><span class="tiny" id="capMsg"></span></div></section>`;
 }
 function mountCap(m, refresh) {
-  const drop = $('#capDrop'), del = $('#capDel'), msg = $('#capMsg');
+  const drop = $('#capDrop'), del = $('#capDel'), msg = $('#capMsg'), retry = $('#capRetry');
+  let sending = false;
   const draw = async () => {
     let rec = null;
     try { rec = await DB.get(m.id); } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
     if (rec && rec.img) {
       drop.className = 'drop has'; drop.innerHTML = `<img src="${rec.img}" alt="내가 올린 실습 화면">`;
-      del.hidden = false; msg.textContent = '올리기 완료! 다른 화면으로 바꾸려면 다시 Ctrl + V 를 눌러요.';
+      del.hidden = false; retry.hidden = sending || !pendingSend(m.id);
+      msg.textContent = sending ? '선생님께 보내는 중…' : pendingSend(m.id) ? '이 기기에는 저장했지만 선생님께는 아직 못 보냈어요. 인터넷을 확인하고 다시 보내 주세요.' : (API ? '선생님께 보냈어요 ✓ ' : '올리기 완료! ') + '다른 화면으로 바꾸려면 다시 Ctrl + V 를 눌러요.';
     } else {
       drop.className = 'drop'; drop.innerHTML = '<em>📋</em><b>여기에서 Ctrl + V</b><span>캡처한 그림을 붙여 넣으면 올라가요</span>';
-      del.hidden = true; msg.textContent = '';
+      del.hidden = true; retry.hidden = true; msg.textContent = '';
     }
   };
+  const push = async () => {
+    if (!API || sending) return;
+    sending = true; await draw();
+    try { await sendCap(m.id); } catch (e) { /* 아래에서 다시 보내기 단추를 보여 줘요 */ }
+    sending = false; if ($('#capDrop') === drop) await draw();
+  };
+  retry.onclick = push;
   const take = file => {
     if (!file || !/^image\//.test(file.type)) { toast('그림을 찾지 못했어요. 화면을 캡처한 다음 다시 붙여 넣어요.'); return; }
     const url = URL.createObjectURL(file), img = new Image();
@@ -375,9 +410,10 @@ function mountCap(m, refresh) {
       const w = Math.min(1280, img.naturalWidth), h = Math.round(img.naturalHeight * w / img.naturalWidth), c = document.createElement('canvas');
       c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
       URL.revokeObjectURL(url);
-      try { await DB.set(m.id, { img: c.toDataURL('image/jpeg', 0.82), at: Date.now() }); }
+      const t = document.createElement('canvas'); t.width = 240; t.height = Math.round(h * 240 / w); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+      try { await DB.set(m.id, { img: c.toDataURL('image/jpeg', 0.82), thumb: t.toDataURL('image/jpeg', 0.6), at: Date.now() }); }
       catch (e) { toast('이 브라우저에는 그림을 저장할 수 없어요. 선생님께 알려 주세요.'); return; }
-      S.caps[m.id] = Date.now(); save(); await draw(); refresh(); toast('실습 화면을 올렸어요! 📸');
+      S.caps[m.id] = Date.now(); save(); await draw(); refresh(); toast('실습 화면을 올렸어요! 📸'); push();
     };
     img.onerror = () => { URL.revokeObjectURL(url); toast('그림을 읽지 못했어요.'); };
     img.src = url;
@@ -395,7 +431,7 @@ function mountCap(m, refresh) {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); };
-  del.onclick = async () => { try { await DB.del(m.id); } catch (e) { /* 넘어가요 */ } delete S.caps[m.id]; save(); await draw(); refresh(); };
+  del.onclick = async () => { try { await DB.del(m.id); } catch (e) { /* 넘어가요 */ } delete S.caps[m.id]; delete S.sent[m.id]; save(); await draw(); refresh(); };
   draw();
 }
 
@@ -726,7 +762,7 @@ function askLogin(first) {
     </div>
     <p class="err" id="lgErr"></p>
     <button class="btn sun big" id="lgOk">${first ? '탐험 시작! 🚀' : '저장하기'}</button>
-    <p class="tiny">내 정보와 진행 기록은 지금 쓰는 이 기기에만 저장돼요.</p>
+    <p class="tiny">진행 기록은 지금 쓰는 이 기기에 저장되고, 올린 실습 화면은 선생님께 전달돼요.</p>
     ${first ? '' : '<button class="btn small" data-close>닫기</button>'}</div>`, false, first);
   const ok = () => {
     const c = $('#lgCls', m.el).value, n = $('#lgNum', m.el).value, nm = $('#lgName', m.el).value.trim();
@@ -748,7 +784,7 @@ function showCert() {
 }
 const PW = 'zodni2';
 const hsh = s => { let h = 2166136261; for (const ch of 'eae:' + s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
-let teacherOK = false;
+let teacherOK = false, teacherPin = '';
 function showTeacher() {
   if (teacherOK) return teacherPanel();
   const m = modal(`<div class="modal-head"><h2>🔑 선생님 메뉴</h2><button class="icon-btn" data-close>✕</button></div>
@@ -759,7 +795,7 @@ function showTeacher() {
   const inp = $('#pwIn', m.el);
   inp.focus();
   const ok = () => {
-    if (hsh(inp.value.trim()) === PW) { teacherOK = true; m.close(); teacherPanel(); }
+    if (hsh(inp.value.trim()) === PW) { teacherOK = true; teacherPin = inp.value.trim(); m.close(); teacherPanel(); }
     else { $('#pwErr', m.el).textContent = '암호가 맞지 않아요.'; inp.select(); }
   };
   $('#pwOk', m.el).onclick = ok;
@@ -767,6 +803,13 @@ function showTeacher() {
 }
 function teacherPanel() {
   const m = modal(`<div class="modal-head"><h2>🔑 선생님 메뉴</h2><button class="icon-btn" data-close>✕</button></div>
+    <h4>반 전체 실습 화면</h4>
+    ${API ? `<div class="row"><select id="tvCls" style="width:auto">${[1, 2, 3, 4, 5].map(c => `<option value="${c}" ${String(S.cls) === String(c) ? 'selected' : ''}>6학년 ${c}반</option>`).join('')}</select>
+      <select id="tvMid" style="width:auto;max-width:260px">${MISSIONS.map((ms, i) => `<option value="${ms.id}">${i + 1}. ${esc(ms.title)}</option>`).join('')}</select>
+      <button class="btn small primary" id="tvGo">🖼️ 테마별 보기</button><button class="btn small" id="tvBoard">📋 현황판</button>
+      ${SHEET_URL ? `<a class="btn small" href="${SHEET_URL}" target="_blank" rel="noopener">구글 시트 열기 ↗</a>` : ''}</div>
+    <div id="tvOut" class="tv"><p class="tiny">반과 미션을 고르고 [테마별 보기]를 누르면 30명의 실습 화면이 한눈에 보여요. [현황판]은 누가 어느 미션까지 올렸는지 보여 줘요.</p></div>`
+      : '<p class="tiny">서버가 연결되지 않아 이 기기의 기록만 볼 수 있어요.</p>'}
     <h4>차시 구성 예시 (9차시)</h4>
     <table class="plan-t"><tr><th>차시</th><th>미션</th><th>내용</th></tr>
       ${LESSON_PLAN.map(l => `<tr><td>${l.n}</td><td>${l.m.map(id => `${MISSIONS.indexOf(MAP[id]) + 1}. ${esc(MAP[id].title)}`).join('<br>')}</td><td>${esc(l.memo)}</td></tr>`).join('')}</table>
@@ -777,13 +820,54 @@ function teacherPanel() {
       <li>미션 10~12의 모델 학습은 엔트리 로그인이 필요합니다. 학급 계정을 미리 준비해 주세요.</li>
       <li>모델 학습 데이터는 엔트리 서버에 저장되므로 얼굴 사진 등 개인정보는 넣지 않도록 지도해 주세요.</li>
       <li>미션 13(데이터분석)의 예측 모델도 엔트리 로그인이 필요합니다.</li>
-      <li>이 웹앱은 반·번호·이름, 진행 기록, 학생이 올린 실습 화면을 학생이 쓰는 기기의 브라우저에만 저장하며, 서버로 보내지 않습니다. 다른 기기에서는 기록이 이어지지 않습니다.</li>
+      <li>학생이 올린 실습 화면은 반·번호·이름과 함께 선생님 구글 드라이브(미션별 폴더)와 구글 시트에 저장됩니다. 퀴즈·따라 하기 진행 기록은 학생 기기에만 저장되어 다른 기기에서는 이어지지 않습니다.</li>
     </ul>
     <h4>이 기기에 올린 실습 화면 · ${esc(who())}</h4>
     <div class="gal" id="gal"><p class="tiny">불러오는 중…</p></div>
     <h4>화면 설정</h4>
     <div class="row"><button class="btn small" id="bigBtn">${S.big ? '글자 보통으로' : '글자 크게 (TV·빔 화면용)'}</button>
       <button class="btn small" id="resetBtn">이 기기의 진행 기록 지우기</button></div>`, true);
+  const tvOut = $('#tvOut', m.el);
+  if (tvOut) {
+    const fail = e => { tvOut.innerHTML = `<p class="err">불러오지 못했어요: ${esc((e && e.message) || e)}</p>`; };
+    $('#tvGo', m.el).onclick = async () => {
+      const cls = $('#tvCls', m.el).value, mid = $('#tvMid', m.el).value;
+      tvOut.innerHTML = '<p class="tiny">불러오는 중…</p>';
+      try {
+        const r = await api({ a: 'list', pin: teacherPin, cls, mid });
+        if (!r.ok) throw new Error(r.error);
+        const by = {};
+        r.items.forEach(it => { by[it.num] = it; });
+        tvOut.innerHTML = `<p class="tiny">6학년 ${cls}반 · ${MISSIONS.indexOf(MAP[mid]) + 1}. ${esc(MAP[mid].title)} · 올린 학생 ${r.items.length}명 (그림을 누르면 크게 보여요)</p><div id="tvBig"></div>
+          <div class="tvgrid">${Array.from({ length: 30 }, (_, i) => { const it = by[i + 1]; return it ? `<button class="tvcell has" data-key="${esc(it.key)}"><img src="${esc(it.thumb)}" alt=""><span>${i + 1}번 ${esc(it.name)}</span></button>` : `<div class="tvcell"><em>${i + 1}</em><span>아직</span></div>`; }).join('')}</div>`;
+      } catch (e) { fail(e); }
+    };
+    $('#tvBoard', m.el).onclick = async () => {
+      const cls = $('#tvCls', m.el).value;
+      tvOut.innerHTML = '<p class="tiny">불러오는 중…</p>';
+      try {
+        const r = await api({ a: 'list', pin: teacherPin, cls });
+        if (!r.ok) throw new Error(r.error);
+        const has = {}, names = {};
+        r.items.forEach(it => { has[it.num + '|' + it.mid] = 1; names[it.num] = it.name; });
+        tvOut.innerHTML = `<p class="tiny">6학년 ${cls}반 현황판 · ● 는 실습 화면을 올린 미션이에요.</p><div style="overflow:auto"><table class="board"><tr><th>번호</th><th>이름</th>${MISSIONS.map((_, i) => `<th title="${esc(MISSIONS[i].title)}">${i + 1}</th>`).join('')}<th>합계</th></tr>
+          ${Array.from({ length: 30 }, (_, i) => { const n = i + 1, cnt = MISSIONS.filter(ms => has[n + '|' + ms.id]).length; return `<tr class="${names[n] ? '' : 'none'}"><td>${n}</td><td>${esc(names[n] || '')}</td>${MISSIONS.map(ms => `<td>${has[n + '|' + ms.id] ? '<i>●</i>' : ''}</td>`).join('')}<td>${cnt || ''}</td></tr>`; }).join('')}</table></div>`;
+      } catch (e) { fail(e); }
+    };
+    tvOut.onclick = async e => {
+      const big = $('#tvBig', m.el);
+      if (e.target.closest('[data-tvclose]')) { big.innerHTML = ''; return; }
+      const b = e.target.closest('[data-key]');
+      if (!b || !big) return;
+      big.innerHTML = '<p class="tiny">큰 그림을 불러오는 중…</p>';
+      try {
+        const r = await api({ a: 'full', pin: teacherPin, key: b.dataset.key });
+        if (!r.ok) throw new Error(r.error);
+        big.innerHTML = `<figure class="tvbig"><img src="${esc(r.img)}" alt=""><figcaption>${esc($('span', b).textContent)} <button class="btn small" data-tvclose>닫기</button></figcaption></figure>`;
+        big.scrollIntoView({ block: 'nearest' });
+      } catch (err) { big.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+    };
+  }
   (async () => {
     let g = '';
     for (const ms of MISSIONS) {
@@ -798,7 +882,7 @@ function teacherPanel() {
   let armed = false;
   $('#resetBtn', m.el).onclick = e => {
     if (!armed) { armed = true; e.target.textContent = '정말 지울까요? 한 번 더 누르면 지워져요'; return; }
-    S = { name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, plan: {}, big: S.big }; save(); DB.clear().catch(() => {}); m.close(); route(); toast('진행 기록을 지웠어요.'); askLogin(true);
+    S = { name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, sent: {}, plan: {}, big: S.big }; save(); DB.clear().catch(() => {}); m.close(); route(); toast('진행 기록을 지웠어요.'); askLogin(true);
   };
 }
 
@@ -823,4 +907,5 @@ window.addEventListener('afterprint', () => document.body.classList.remove('prin
 document.body.classList.toggle('big', S.big);
 route();
 if (!S.cls || !S.num || !S.name) askLogin(true);
+flushSends();
 })();
