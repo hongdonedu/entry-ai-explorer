@@ -15,13 +15,33 @@ const fmt = s => esc(s)
 const KEY = 'entry-ai-explorer-v1';
 let S = {};
 try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { S = {}; }
-S = Object.assign({ name: '', steps: {}, quiz: {}, done: {}, plan: {}, big: false }, S);
+S = Object.assign({ name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, plan: {}, big: false }, S);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 저장을 못 해도 수업은 계속돼요 */ } };
 
 const MAP = Object.fromEntries(MISSIONS.map(m => [m.id, m]));
 const partOf = m => PARTS.find(p => p.id === m.part);
 const view = $('#view');
 const cleanups = [];
+const BANNER = 'img_banner.webp';
+const who = () => S.name ? `6-${S.cls} ${S.num}번 ${S.name}` : '내 정보 쓰기';
+const whoFull = () => S.name ? `명진초등학교 6학년 ${S.cls}반 ${S.num}번 ${S.name}` : '이름을 써 주세요';
+
+/* ───── 실습 화면 그림 보관함 (이 기기의 IndexedDB) ───── */
+const DB = (() => {
+  let p;
+  const open = () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open('entry-ai-explorer', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('caps');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const tx = (mode, fn) => open().then(db => new Promise((res, rej) => {
+    const t = db.transaction('caps', mode), q = fn(t.objectStore('caps'));
+    t.oncomplete = () => res(q && q.result);
+    t.onerror = () => rej(t.error);
+  }));
+  return { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)), clear: () => tx('readwrite', s => s.clear()) };
+})();
 
 /* ───── 엔트리 블록 그리기 ───── */
 function inl(s) {
@@ -107,12 +127,12 @@ function confetti() {
   document.body.appendChild(box);
   setTimeout(() => box.remove(), 2800);
 }
-function modal(html, wide) {
+function modal(html, wide, locked) {
   const host = $('#modalHost');
   host.innerHTML = `<div class="modal"><div class="modal-card${wide ? ' wide' : ''}">${html}</div></div>`;
   const m = $('.modal', host);
   const close = () => { host.innerHTML = ''; document.body.classList.remove('print-cert'); };
-  m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-close]')) close(); });
+  m.addEventListener('click', e => { if ((e.target === m && !locked) || e.target.closest('[data-close]')) close(); });
   return { el: m, close };
 }
 const doneCount = () => MISSIONS.filter(m => S.done[m.id]).length;
@@ -125,7 +145,7 @@ function buildNav(cur) {
     h += `<div class="nav-label" style="--pc:${p.color}"><i></i>${p.no}부 · ${esc(p.name)}</div>`;
     MISSIONS.filter(m => m.part === p.id).forEach(m => {
       const n = MISSIONS.indexOf(m) + 1;
-      h += `<a href="#/m/${m.id}" class="${cur === m.id ? 'on' : ''} ${S.done[m.id] ? 'done' : ''}"><span class="num">${S.done[m.id] ? '✓' : n}</span><span>${esc(m.title)}</span></a>`;
+      h += `<a href="#/m/${m.id}" class="${cur === m.id ? 'on' : ''} ${S.done[m.id] ? 'done' : ''}"><span class="nno">${n}</span><span class="nico"><img src="${m.ic}" alt="">${S.done[m.id] ? '<b>✓</b>' : ''}</span><span>${esc(m.title)}</span></a>`;
     });
   });
   $('#nav').innerHTML = h;
@@ -133,7 +153,7 @@ function buildNav(cur) {
   const d = doneCount();
   $('#progBar').style.width = d / MISSIONS.length * 100 + '%';
   $('#progText').textContent = `${d}/${MISSIONS.length}`;
-  $('#nameLabel').textContent = S.name || '이름 쓰기';
+  $('#nameLabel').textContent = who();
   const on = $('#nav a.on');
   if (on) on.scrollIntoView({ block: 'nearest' });
 }
@@ -145,9 +165,9 @@ function viewHome() {
   crumb('탐험 지도', '미션을 차례대로 따라 해요');
   const d = doneCount(), next = nextMission(), all = d === MISSIONS.length;
   let h = `
-  <section class="hero">
+  <section class="hero" ${BANNER ? `style="--hero-img:url(${BANNER})"` : ''}>
     <div>
-      <span class="eyebrow">5~6학년 실과 · 프로그래밍과 인공지능</span>
+      <span class="eyebrow">명진초등학교 6학년 실과 · 프로그래밍과 인공지능</span>
       <h1>엔트리 AI 탐험대</h1>
       <p>블록 코딩 기초부터 인공지능 모델 학습까지! 미션 ${MISSIONS.length}개를 차례대로 따라 하면 나만의 AI 작품을 만들 수 있어요.</p>
       <div class="row">
@@ -155,14 +175,15 @@ function viewHome() {
               : `<a class="btn sun big" href="#/m/${next.id}">${d ? '이어서 하기' : '탐험 시작하기'} · 미션 ${MISSIONS.indexOf(next) + 1}</a>`}
         <a class="btn" href="#/dict">🧩 AI 블록 사전</a>
       </div>
+      ${S.name ? `<p class="who">🙂 ${esc(whoFull())} 대원</p>` : ''}
     </div>
-    <img class="hero-bot" src="img_hero.webp" alt="코딩 블록을 쌓는 아이봇">
+    ${BANNER ? '' : '<img class="hero-bot" src="img_hero.webp" alt="코딩 블록을 쌓는 아이봇">'}
   </section>
   <section class="howto">
-    <div><em>📖</em><b>읽어요</b><span>아이봇의 설명과 오늘의 목표를 읽어요.</span></div>
-    <div><em>🧩</em><b>따라 해요</b><span>엔트리를 열고 블록 그림과 똑같이 조립해요.</span></div>
-    <div><em>⭐</em><b>도전해요</b><span>별 하나부터 셋까지, 스스로 바꿔 봐요.</span></div>
-    <div><em>✅</em><b>확인해요</b><span>퀴즈를 풀고 완료 도장을 받아요.</span></div>
+    <div><img src="ic_b7.webp" alt=""><p><b>읽어요</b><span>아이봇의 설명과 오늘의 목표를 읽어요.</span></p></div>
+    <div><img src="ic_a5.webp" alt=""><p><b>따라 해요</b><span>엔트리를 열고 블록 그림과 똑같이 조립해요.</span></p></div>
+    <div><img src="ic_b6.webp" alt=""><p><b>도전해요</b><span>별 하나부터 셋까지, 스스로 바꿔 봐요.</span></p></div>
+    <div><img src="ic_b1.webp" alt=""><p><b>올려요</b><span>퀴즈를 풀고 실습 화면을 올리면 도장!</span></p></div>
   </section>`;
   PARTS.forEach(p => {
     const ms = MISSIONS.filter(m => m.part === p.id);
@@ -173,7 +194,7 @@ function viewHome() {
         const n = MISSIONS.indexOf(m) + 1, isNext = next && next.id === m.id;
         return `<a class="tile ${S.done[m.id] ? 'done' : ''} ${isNext ? 'next' : ''}" href="#/m/${m.id}">
           ${S.done[m.id] ? '<span class="stamp">완료!</span>' : isNext ? '<span class="here">여기부터</span>' : ''}
-          <span class="ico">${m.icon}</span><span class="no">미션 ${n}</span><b>${esc(m.title)}</b><small>${esc(m.sub)}</small><span class="time">⏱ ${m.time}</span></a>`;
+          <img class="ico" src="${m.ic}" alt=""><span class="no">미션 ${n}</span><b>${esc(m.title)}</b><small>${esc(m.sub)}</small><span class="time">⏱ ${m.time}</span></a>`;
       }).join('')}</div></section>`;
   });
   h += '<p class="credit">엔트리 화면과 블록 이름의 출처: 엔트리(playentry.org), 네이버 커넥트재단</p>';
@@ -191,17 +212,18 @@ function leftOf(m) {
     if (b.t === 'steps') b.items.forEach((_, i) => { if (!S.steps[`${m.id}.${si}.${i}`]) steps++; });
     if (b.t === 'quiz') b.items.forEach((_, i) => { if (!S.quiz[`${m.id}.${si}.${i}`]) quiz++; });
   });
-  return { steps, quiz };
+  return { steps, quiz, cap: S.caps[m.id] ? 0 : 1 };
 }
 function finishHTML(m) {
   const idx = MISSIONS.indexOf(m), nx = MISSIONS[idx + 1];
   if (S.done[m.id]) {
-    return `<h3 style="justify-content:center">🎉 미션 ${idx + 1} 완료!</h3><p class="left">완료 도장을 받았어요. 정말 잘했어요!</p>
+    return `<img src="img_pose4.webp" alt=""><h3 style="justify-content:center">🎉 미션 ${idx + 1} 완료!</h3><p class="left">완료 도장을 받았어요. 정말 잘했어요!</p>
       <div class="row" style="justify-content:center">${nx ? `<a class="btn primary big" href="#/m/${nx.id}">다음 미션 · ${esc(nx.title)} →</a>` : '<button class="btn sun big" data-cert>🏅 수료증 보기</button>'}<a class="btn" href="#/">탐험 지도</a></div>`;
   }
   const l = leftOf(m), rest = [];
   if (l.steps) rest.push(`따라 하기 ${l.steps}개`);
   if (l.quiz) rest.push(`퀴즈 ${l.quiz}개`);
+  if (l.cap) rest.push('실습 화면 올리기');
   return `<h3 style="justify-content:center">🏁 미션 마무리</h3>
     <p class="left">${rest.length ? `아직 남은 것: <b>${rest.join(', ')}</b>` : '모두 해냈어요! 도장을 받아요.'}</p>
     <button class="btn sun big" data-finish ${rest.length ? 'disabled' : ''}>완료 도장 받기 ✅</button>`;
@@ -231,8 +253,8 @@ function sectionHTML(m, b, si, no) {
       return `<aside class="note ${cls}"><em>${b.icon || '💡'}</em><div><b class="h">${fmt(b.h)}</b>${b.p ? `<p>${fmt(b.p)}</p>` : ''}${b.list ? `<ul>${b.list.map(x => `<li>${fmt(x)}</li>`).join('')}</ul>` : ''}</div></aside>`;
     }
     case 'steps': return card(`<div class="steps">${b.items.map((it, i) => stepHTML(m, si, b, it, i)).join('')}</div>`);
-    case 'challenge': return card(`<p class="muted" style="margin-bottom:10px">할 수 있는 만큼 골라서 도전해요. 별이 많을수록 어려워요.</p><div class="levels">${b.items.map(c => `<div class="level"><span class="stars">${'★'.repeat(c.lv)}${'☆'.repeat(3 - c.lv)}</span><p>${fmt(c.p)}</p></div>`).join('')}</div>`);
-    case 'quiz': return card(b.items.map((q, qi) => {
+    case 'challenge': return card(`<img class="card-pose" src="img_pose2.webp" alt=""><p class="muted" style="margin-bottom:10px">할 수 있는 만큼 골라서 도전해요. 별이 많을수록 어려워요.</p><div class="levels">${b.items.map(c => `<div class="level"><span class="stars">${'★'.repeat(c.lv)}${'☆'.repeat(3 - c.lv)}</span><p>${fmt(c.p)}</p></div>`).join('')}</div>`);
+    case 'quiz': return card('<img class="card-pose" src="img_pose3.webp" alt="">' + b.items.map((q, qi) => {
       const key = `${m.id}.${si}.${qi}`, ok = !!S.quiz[key];
       return `<div class="quiz-q" data-q="${key}" data-c="${q.c}"><b>Q${qi + 1}. ${fmt(q.q)}</b>
         <div class="opts">${q.a.map((a, ai) => `<button class="opt ${ok && ai === q.c ? 'right' : ''}" data-i="${ai}"><i>${ai + 1}</i><span>${fmt(a)}</span></button>`).join('')}</div>
@@ -264,14 +286,15 @@ function viewMission(m) {
   let n = 0;
   const no = () => ++n;
   view.innerHTML = `
-    <header class="m-head" style="--pc:${p.color}">
+    <header class="m-head" style="--pc:${p.color}"><div>
       <div class="eyebrow">${p.no}부 · ${esc(p.name)} &nbsp;|&nbsp; 미션 ${idx + 1} &nbsp;|&nbsp; ⏱ ${m.time}</div>
-      <h1><em>${m.icon}</em>${esc(m.title)}</h1>
+      <h1>${esc(m.title)}</h1>
       <p class="muted">${esc(m.sub)}</p>
       <ul class="goals">${m.goals.map(g => `<li>${esc(g)}</li>`).join('')}</ul>
-    </header>
-    <div class="talk"><img src="img_bot.webp" alt="아이봇"><div class="bubble">${fmt(m.talk)}</div></div>
+    </div><img class="m-ico" src="${m.ic}" alt=""></header>
+    <div class="talk"><img src="img_pose1.webp" alt="아이봇"><div class="bubble">${fmt(m.talk)}</div></div>
     ${m.body.map((b, si) => sectionHTML(m, b, si, no)).join('')}
+    ${capHTML()}
     <section class="card finish" id="finish">${finishHTML(m)}</section>
     <div class="pager">${prev ? `<a class="btn small" href="#/m/${prev.id}">← ${esc(prev.title)}</a>` : '<span></span>'}${nx ? `<a class="btn small" href="#/m/${nx.id}">${esc(nx.title)} →</a>` : '<span></span>'}</div>`;
 
@@ -321,6 +344,59 @@ function viewMission(m) {
     else if (w === 'planner') mountPlanner(el);
     else if (w === 'tts') mountTts(el);
   });
+  mountCap(m, refresh);
+}
+
+/* ───── 실습 화면 올리기 (Ctrl + V) ───── */
+function capHTML() {
+  return `<section class="card" id="capCard"><h3><span class="sec-no">📸</span>실습 화면 올리기</h3>
+    <p class="muted">방금 만든 화면을 캡처한 다음, 이 화면에서 <span class="ui">Ctrl</span> + <span class="ui">V</span> 를 눌러 붙여 넣으세요. 올려야 완료 도장을 받을 수 있어요.</p>
+    <p class="tiny" style="margin:4px 0 10px">캡처하는 법: 윈도우는 Win + Shift + S, 크롬북은 Ctrl + Shift + 창 전환 키로 영역을 고르면 저절로 복사돼요.</p>
+    <div class="drop" id="capDrop" tabindex="0"></div>
+    <div class="row" style="margin-top:10px"><label class="btn small">📁 파일로 올리기<input type="file" id="capFile" accept="image/*" hidden></label><button class="btn small" id="capDel" hidden>🗑️ 지우고 다시 올리기</button><span class="tiny" id="capMsg"></span></div></section>`;
+}
+function mountCap(m, refresh) {
+  const drop = $('#capDrop'), del = $('#capDel'), msg = $('#capMsg');
+  const draw = async () => {
+    let rec = null;
+    try { rec = await DB.get(m.id); } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
+    if (rec && rec.img) {
+      drop.className = 'drop has'; drop.innerHTML = `<img src="${rec.img}" alt="내가 올린 실습 화면">`;
+      del.hidden = false; msg.textContent = '올리기 완료! 다른 화면으로 바꾸려면 다시 Ctrl + V 를 눌러요.';
+    } else {
+      drop.className = 'drop'; drop.innerHTML = '<em>📋</em><b>여기에서 Ctrl + V</b><span>캡처한 그림을 붙여 넣으면 올라가요</span>';
+      del.hidden = true; msg.textContent = '';
+    }
+  };
+  const take = file => {
+    if (!file || !/^image\//.test(file.type)) { toast('그림을 찾지 못했어요. 화면을 캡처한 다음 다시 붙여 넣어요.'); return; }
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = async () => {
+      const w = Math.min(1280, img.naturalWidth), h = Math.round(img.naturalHeight * w / img.naturalWidth), c = document.createElement('canvas');
+      c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      try { await DB.set(m.id, { img: c.toDataURL('image/jpeg', 0.82), at: Date.now() }); }
+      catch (e) { toast('이 브라우저에는 그림을 저장할 수 없어요. 선생님께 알려 주세요.'); return; }
+      S.caps[m.id] = Date.now(); save(); await draw(); refresh(); toast('실습 화면을 올렸어요! 📸');
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast('그림을 읽지 못했어요.'); };
+    img.src = url;
+  };
+  const onPaste = e => {
+    if ($('.modal')) return;
+    const items = [...((e.clipboardData && e.clipboardData.items) || [])], it = items.find(i => i.type.startsWith('image/'));
+    const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+    if (!it) { if (!typing) toast('복사된 그림이 없어요. 먼저 화면을 캡처해요.'); return; }
+    e.preventDefault(); take(it.getAsFile());
+  };
+  document.addEventListener('paste', onPaste);
+  cleanups.push(() => document.removeEventListener('paste', onPaste));
+  $('#capFile').onchange = e => { take(e.target.files[0]); e.target.value = ''; };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); };
+  del.onclick = async () => { try { await DB.del(m.id); } catch (e) { /* 넘어가요 */ } delete S.caps[m.id]; save(); await draw(); refresh(); };
+  draw();
 }
 
 /* ───── 체험: 엔트리 화면 구경 ───── */
@@ -330,7 +406,7 @@ function tourHTML() {
   <div class="tour" data-w="tour">
     <div class="mock"><div class="mock-top"><span>entry</span><span>작품 만들기</span></div>
       <div class="mock-grid">
-        <div class="hot h-stage" role="button" tabindex="0" data-k="stage"><span class="pin">1</span><svg viewBox="0 0 120 120"><use href="#bot"/></svg></div>
+        <div class="hot h-stage" role="button" tabindex="0" data-k="stage"><span class="pin">1</span><img src="img_bot.webp" alt=""></div>
         <div class="hot h-run" role="button" tabindex="0" data-k="run"><span class="pin">2</span>▶ 시작하기</div>
         <div class="hot h-obj" role="button" tabindex="0" data-k="obj"><span class="pin">3</span><span>🤖 엔트리봇</span></div>
         <div class="hot h-pal" role="button" tabindex="0" data-k="pal"><span class="pin">4</span>${cats.map(c => `<span class="c-${c[0]}">${c[1]}</span>`).join('')}</div>
@@ -625,8 +701,8 @@ function viewDict() {
   let cur = '전체';
   const draw = () => {
     view.innerHTML = `
-      <header class="m-head" style="--pc:var(--b-ai)"><div class="eyebrow">찾아보기</div><h1><em>🧩</em>AI 블록 사전</h1>
-        <p class="muted">엔트리의 인공지능 블록을 묶음별로 모았어요. 블록 이름은 엔트리 작품 만들기 화면에 나오는 그대로 적었어요.</p></header>
+      <header class="m-head" style="--pc:var(--p3)"><div><div class="eyebrow">찾아보기</div><h1>AI 블록 사전</h1>
+        <p class="muted">엔트리의 인공지능 블록과 데이터분석 블록을 묶음별로 모았어요. 블록 이름은 엔트리 작품 만들기 화면에 나오는 그대로 적었어요.</p></div><img class="m-ico" src="ic_b7.webp" alt=""></header>
       <div class="dict-tabs">${['전체', ...DICT.map(g => g.g)].map(g => `<button class="dict-tab ${g === cur ? 'on' : ''}" data-g="${g}">${g}</button>`).join('')}</div>
       ${DICT.filter(g => cur === '전체' || g.g === cur).map(g => `<section class="card"><h3><span class="sec-no">${g.e}</span>${esc(g.g)}</h3>
         <p class="tiny" style="margin-bottom:6px">${esc(g.note)}</p>
@@ -637,30 +713,61 @@ function viewDict() {
 }
 
 /* ───── 이름, 수료증, 선생님 메뉴 ───── */
-function askName() {
-  const m = modal(`<div class="modal-head"><h2>🙂 이름 쓰기</h2><button class="icon-btn" data-close>✕</button></div>
-    <p class="muted">수료증에 들어갈 이름이에요. 이 컴퓨터에만 저장되고 다른 곳으로 보내지 않아요.</p>
-    <input type="text" id="nameIn" maxlength="20" placeholder="예: 6학년 2반 홍길동" value="${esc(S.name)}">
-    <button class="btn primary" id="nameOk">저장하기</button>`);
-  const inp = $('#nameIn', m.el);
-  inp.focus();
-  const ok = () => { S.name = inp.value.trim(); save(); buildNav(currentId()); m.close(); };
-  $('#nameOk', m.el).onclick = ok;
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+function askLogin(first) {
+  const opt = (n, cur, suf) => Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${String(cur) === String(i + 1) ? 'selected' : ''}>${i + 1}${suf}</option>`).join('');
+  const m = modal(`<div class="login" style="display:grid;gap:12px">
+    <img src="img_bot.webp" alt="">
+    <h2>탐험대원 등록</h2>
+    <div class="fixed"><span>명진초등학교</span><span>6학년</span></div>
+    <div class="grid">
+      <div><label class="f">반</label><select id="lgCls"><option value="">반 고르기</option>${opt(5, S.cls, '반')}</select></div>
+      <div><label class="f">번호</label><select id="lgNum"><option value="">번호 고르기</option>${opt(30, S.num, '번')}</select></div>
+      <div class="full"><label class="f">이름</label><input type="text" id="lgName" maxlength="10" placeholder="내 이름을 써요" value="${esc(S.name)}" autocomplete="off"></div>
+    </div>
+    <p class="err" id="lgErr"></p>
+    <button class="btn sun big" id="lgOk">${first ? '탐험 시작! 🚀' : '저장하기'}</button>
+    <p class="tiny">내 정보와 진행 기록은 지금 쓰는 이 기기에만 저장돼요.</p>
+    ${first ? '' : '<button class="btn small" data-close>닫기</button>'}</div>`, false, first);
+  const ok = () => {
+    const c = $('#lgCls', m.el).value, n = $('#lgNum', m.el).value, nm = $('#lgName', m.el).value.trim();
+    if (!c || !n || !nm) { $('#lgErr', m.el).textContent = '반, 번호, 이름을 모두 채워 주세요.'; return; }
+    S.cls = c; S.num = n; S.name = nm; save(); m.close(); route(); toast(`${nm} 대원, 환영해요!`);
+  };
+  $('#lgOk', m.el).onclick = ok;
+  $('#lgName', m.el).addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
 }
 function showCert() {
   const d = new Date();
-  const m = modal(`<div class="cert"><img src="img_bot.webp" alt="">
-      <h2>수 료 증</h2><div class="who">${esc(S.name || '이름을 써 주세요')}</div>
+  const m = modal(`<div class="cert"><img src="img_pose4.webp" alt="">
+      <h2>수 료 증</h2><div class="who">${esc(whoFull())}</div>
       <p>위 학생은 <b>엔트리 AI 탐험대</b>의 미션 ${MISSIONS.length}개를 모두 마치고<br>인공지능을 바르게 이해하고 활용하는 탐험가가 되었기에 이 증서를 드립니다.</p>
       <p class="tiny">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일</p></div>
-    <div class="row no-print" style="justify-content:center"><button class="btn primary" id="certPrint">🖨️ 인쇄하기</button><button class="btn" id="certName">이름 고치기</button><button class="btn" data-close>닫기</button></div>`, true);
+    <div class="row no-print" style="justify-content:center"><button class="btn primary" id="certPrint">🖨️ 인쇄하기</button><button class="btn" id="certName">내 정보 고치기</button><button class="btn" data-close>닫기</button></div>`, true);
   $('#certPrint', m.el).onclick = () => { document.body.classList.add('print-cert'); window.print(); };
-  $('#certName', m.el).onclick = askName;
+  $('#certName', m.el).onclick = () => askLogin(false);
 }
+const PW = 'zodni2';
+const hsh = s => { let h = 2166136261; for (const ch of 'eae:' + s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+let teacherOK = false;
 function showTeacher() {
+  if (teacherOK) return teacherPanel();
   const m = modal(`<div class="modal-head"><h2>🔑 선생님 메뉴</h2><button class="icon-btn" data-close>✕</button></div>
-    <h4>차시 구성 예시 (8차시)</h4>
+    <p class="muted">선생님 암호를 입력해 주세요.</p>
+    <input type="password" id="pwIn" inputmode="numeric" autocomplete="off" placeholder="암호">
+    <p class="err" id="pwErr"></p>
+    <button class="btn primary" id="pwOk">들어가기</button>`);
+  const inp = $('#pwIn', m.el);
+  inp.focus();
+  const ok = () => {
+    if (hsh(inp.value.trim()) === PW) { teacherOK = true; m.close(); teacherPanel(); }
+    else { $('#pwErr', m.el).textContent = '암호가 맞지 않아요.'; inp.select(); }
+  };
+  $('#pwOk', m.el).onclick = ok;
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+}
+function teacherPanel() {
+  const m = modal(`<div class="modal-head"><h2>🔑 선생님 메뉴</h2><button class="icon-btn" data-close>✕</button></div>
+    <h4>차시 구성 예시 (9차시)</h4>
     <table class="plan-t"><tr><th>차시</th><th>미션</th><th>내용</th></tr>
       ${LESSON_PLAN.map(l => `<tr><td>${l.n}</td><td>${l.m.map(id => `${MISSIONS.indexOf(MAP[id]) + 1}. ${esc(MAP[id].title)}`).join('<br>')}</td><td>${esc(l.memo)}</td></tr>`).join('')}</table>
     <h4>수업 전 준비</h4>
@@ -669,16 +776,29 @@ function showTeacher() {
       <li>미션 7은 마이크, 미션 8·10은 웹캠이 필요합니다. 브라우저의 카메라·마이크 권한을 미리 허용해 두면 좋습니다.</li>
       <li>미션 10~12의 모델 학습은 엔트리 로그인이 필요합니다. 학급 계정을 미리 준비해 주세요.</li>
       <li>모델 학습 데이터는 엔트리 서버에 저장되므로 얼굴 사진 등 개인정보는 넣지 않도록 지도해 주세요.</li>
-      <li>이 웹앱은 진행 기록과 설계서를 학생이 쓰는 브라우저에만 저장하며, 서버로 보내지 않습니다. 다른 기기에서는 기록이 이어지지 않습니다.</li>
+      <li>미션 13(데이터분석)의 예측 모델도 엔트리 로그인이 필요합니다.</li>
+      <li>이 웹앱은 반·번호·이름, 진행 기록, 학생이 올린 실습 화면을 학생이 쓰는 기기의 브라우저에만 저장하며, 서버로 보내지 않습니다. 다른 기기에서는 기록이 이어지지 않습니다.</li>
     </ul>
+    <h4>이 기기에 올린 실습 화면 · ${esc(who())}</h4>
+    <div class="gal" id="gal"><p class="tiny">불러오는 중…</p></div>
     <h4>화면 설정</h4>
     <div class="row"><button class="btn small" id="bigBtn">${S.big ? '글자 보통으로' : '글자 크게 (TV·빔 화면용)'}</button>
       <button class="btn small" id="resetBtn">이 기기의 진행 기록 지우기</button></div>`, true);
+  (async () => {
+    let g = '';
+    for (const ms of MISSIONS) {
+      let r = null;
+      try { r = await DB.get(ms.id); } catch (e) { /* 넘어가요 */ }
+      if (r && r.img) g += `<figure><button class="shot-btn" data-zoomraw="${ms.id}"><img src="${r.img}" alt=""></button><figcaption>${MISSIONS.indexOf(ms) + 1}. ${esc(ms.title)}</figcaption></figure>`;
+    }
+    const box = $('#gal', m.el);
+    if (box) box.innerHTML = g || '<p class="tiny">아직 올린 실습 화면이 없어요.</p>';
+  })();
   $('#bigBtn', m.el).onclick = () => { S.big = !S.big; save(); document.body.classList.toggle('big', S.big); m.close(); };
   let armed = false;
   $('#resetBtn', m.el).onclick = e => {
     if (!armed) { armed = true; e.target.textContent = '정말 지울까요? 한 번 더 누르면 지워져요'; return; }
-    S = { name: '', steps: {}, quiz: {}, done: {}, plan: {}, big: S.big }; save(); m.close(); route(); toast('진행 기록을 지웠어요.');
+    S = { name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, plan: {}, big: S.big }; save(); DB.clear().catch(() => {}); m.close(); route(); toast('진행 기록을 지웠어요.'); askLogin(true);
   };
 }
 
@@ -697,9 +817,10 @@ function route() {
 window.addEventListener('hashchange', route);
 $('#menuBtn').onclick = () => { $('#sidebar').classList.add('open'); $('#scrim').hidden = false; };
 $('#scrim').onclick = closeSide;
-$('#nameChip').onclick = askName;
+$('#nameChip').onclick = () => askLogin(false);
 $('#teacherBtn').onclick = showTeacher;
 window.addEventListener('afterprint', () => document.body.classList.remove('print-cert'));
 document.body.classList.toggle('big', S.big);
 route();
+if (!S.cls || !S.num || !S.name) askLogin(true);
 })();
