@@ -156,7 +156,7 @@ function viewHome() {
         <a class="btn" href="#/dict">🧩 AI 블록 사전</a>
       </div>
     </div>
-    <svg class="hero-bot"><use href="#bot"/></svg>
+    <img class="hero-bot" src="img_hero.webp" alt="코딩 블록을 쌓는 아이봇">
   </section>
   <section class="howto">
     <div><em>📖</em><b>읽어요</b><span>아이봇의 설명과 오늘의 목표를 읽어요.</span></div>
@@ -168,7 +168,7 @@ function viewHome() {
     const ms = MISSIONS.filter(m => m.part === p.id);
     const pd = ms.filter(m => S.done[m.id]).length;
     h += `<section class="part" style="--pc:${p.color}">
-      <div class="part-head"><div class="part-badge">${p.no}</div><div><h2>${esc(p.name)}</h2><p>${esc(p.desc)}</p></div><div class="part-count">${pd} / ${ms.length}</div></div>
+      <div class="part-head"><div class="part-badge">${p.no}</div>${p.img ? `<img class="part-img" src="${p.img}" alt="">` : ''}<div><h2>${esc(p.name)}</h2><p>${esc(p.desc)}</p></div><div class="part-count">${pd} / ${ms.length}</div></div>
       <div class="tiles">${ms.map(m => {
         const n = MISSIONS.indexOf(m) + 1, isNext = next && next.id === m.id;
         return `<a class="tile ${S.done[m.id] ? 'done' : ''} ${isNext ? 'next' : ''}" href="#/m/${m.id}">
@@ -176,6 +176,7 @@ function viewHome() {
           <span class="ico">${m.icon}</span><span class="no">미션 ${n}</span><b>${esc(m.title)}</b><small>${esc(m.sub)}</small><span class="time">⏱ ${m.time}</span></a>`;
       }).join('')}</div></section>`;
   });
+  h += '<p class="credit">엔트리 화면과 블록 이름의 출처: 엔트리(playentry.org), 네이버 커넥트재단</p>';
   view.innerHTML = h;
   const cb = $('#certBtn');
   if (cb) cb.onclick = showCert;
@@ -205,6 +206,7 @@ function finishHTML(m) {
     <p class="left">${rest.length ? `아직 남은 것: <b>${rest.join(', ')}</b>` : '모두 해냈어요! 도장을 받아요.'}</p>
     <button class="btn sun big" data-finish ${rest.length ? 'disabled' : ''}>완료 도장 받기 ✅</button>`;
 }
+const shot = (src, cap) => `<figure class="shot"><button class="shot-btn" data-zoom="${src}" aria-label="그림 크게 보기"><img loading="lazy" src="${src}" alt="${esc(cap || '엔트리 화면')}"></button><figcaption>📸 ${esc(cap || '실제 엔트리 화면')} <span>· 누르면 크게 보여요</span></figcaption></figure>`;
 function stepHTML(m, si, b, it, i) {
   const key = `${m.id}.${si}.${i}`, ok = !!S.steps[key], label = b.check || '했어요';
   return `<div class="step ${ok ? 'ok' : ''}" data-step="${key}">
@@ -213,6 +215,7 @@ function stepHTML(m, si, b, it, i) {
       <h4>${fmt(it.h)}</h4>
       ${it.p ? `<p>${fmt(it.p)}</p>` : ''}
       ${it.list ? `<ul class="muted" style="margin:0;padding-left:1.2em;font-size:.96rem">${it.list.map(x => `<li>${fmt(x)}</li>`).join('')}</ul>` : ''}
+      ${it.img ? shot(it.img, it.cap) : ''}
       ${it.code ? code(it.code) : ''}
       ${it.chips ? `<div><div class="tiny" style="margin-bottom:4px">${esc(it.chipsLabel || '')}</div><div class="chips">${it.chips.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div></div>` : ''}
       ${it.tip ? `<div class="tip">${fmt(it.tip)}</div>` : ''}
@@ -235,7 +238,7 @@ function sectionHTML(m, b, si, no) {
         <div class="opts">${q.a.map((a, ai) => `<button class="opt ${ok && ai === q.c ? 'right' : ''}" data-i="${ai}"><i>${ai + 1}</i><span>${fmt(a)}</span></button>`).join('')}</div>
         <div class="why" ${ok ? '' : 'hidden'}>👍 ${fmt(q.why)}</div></div>`;
     }).join(''));
-    case 'tour': return card(tourHTML());
+    case 'tour': return card(tourHTML() + (b.img ? shot(b.img, b.cap) : ''));
     case 'demo': return card(demoHTML(b));
     case 'order': return card(`<p class="muted" style="margin-bottom:10px">${fmt(b.p)}</p><div class="order" data-w="order" data-si="${si}"></div>`);
     case 'sort': return card(`<p class="muted" style="margin-bottom:10px">카드를 보고, 인공지능이 들어 있는지 골라 보세요.</p><div class="sort" data-w="sort"></div>`);
@@ -267,7 +270,7 @@ function viewMission(m) {
       <p class="muted">${esc(m.sub)}</p>
       <ul class="goals">${m.goals.map(g => `<li>${esc(g)}</li>`).join('')}</ul>
     </header>
-    <div class="talk"><svg><use href="#bot"/></svg><div class="bubble">${fmt(m.talk)}</div></div>
+    <div class="talk"><img src="img_bot.webp" alt="아이봇"><div class="bubble">${fmt(m.talk)}</div></div>
     ${m.body.map((b, si) => sectionHTML(m, b, si, no)).join('')}
     <section class="card finish" id="finish">${finishHTML(m)}</section>
     <div class="pager">${prev ? `<a class="btn small" href="#/m/${prev.id}">← ${esc(prev.title)}</a>` : '<span></span>'}${nx ? `<a class="btn small" href="#/m/${nx.id}">${esc(nx.title)} →</a>` : '<span></span>'}</div>`;
@@ -302,6 +305,8 @@ function viewMission(m) {
       return;
     }
     if (e.target.closest('[data-cert]')) showCert();
+    const z = e.target.closest('[data-zoom]');
+    if (z) modal(`<div class="modal-head"><h2>📸 실제 엔트리 화면</h2><button class="icon-btn" data-close>✕</button></div><img class="zoom-img" src="${z.dataset.zoom}" alt="">`, true);
   };
 
   // 체험 활동 붙이기
@@ -354,12 +359,12 @@ function mountTour(el) {
 function demoHTML(b) {
   const voice = b.kind === 'voice' ? ['앞으로', '뒤로', '점프'].map(c => `<button class="voice-btn" data-cmd="${c}">🎤 "${c}"</button>`).join('') : '';
   return `<div class="demo" data-w="demo" data-kind="${b.kind}">
-    <div class="stage"><div class="spr"><div class="bub" hidden></div><svg viewBox="0 0 120 120"><use href="#bot"/></svg></div></div>
+    <div class="stage"><div class="spr"><div class="bub" hidden></div><img src="img_bot.webp" alt="" draggable="false"></div></div>
     <div class="demo-bar"><button class="run-btn">▶ 시작하기</button>${voice}</div>
     <p class="tiny">${fmt(b.cap || '')}</p></div>`;
 }
 function mountDemo(el) {
-  const kind = el.dataset.kind, spr = $('.spr', el), bub = $('.bub', el), btn = $('.run-btn', el), svg = $('svg', spr);
+  const kind = el.dataset.kind, spr = $('.spr', el), bub = $('.bub', el), btn = $('.run-btn', el), svg = $('img', spr);
   let st, tok = 0, running = false, hover = false;
   const queue = [];
   const draw = () => {
@@ -473,7 +478,7 @@ function textlabHTML() {
   return `<p class="muted" style="margin-bottom:12px">엔트리의 \'분류: 텍스트\' 모델과 비슷하게 움직이는 작은 실험실이에요. 여기에 쓴 글은 이 컴퓨터 밖으로 나가지 않아요.</p>
   <div class="lab" data-w="textlab">
     <div class="lab-classes">${cls(1, '칭찬', '최고야, 멋지다, 잘했어, 고마워, 대단해')}${cls(2, '속상한 말', '싫어, 짜증 나, 미워, 별로야, 화나')}</div>
-    <div class="lab-train"><button class="btn primary train">🏋️ 모델 학습하기</button><div class="meter"><i></i></div><span class="tiny msg">아직 학습하지 않았어요.</span></div>
+    <div class="lab-train"><button class="btn primary train">🏋️ 학습하기</button><div class="meter"><i></i></div><span class="tiny msg">아직 학습하지 않았어요.</span></div>
     <div class="lab-test" hidden>
       <label class="f">분류해 볼 말</label>
       <div class="row"><input type="text" class="tin" placeholder="예: 정말 최고야" style="flex:1;min-width:180px"><button class="btn sun go">🔮 분류하기</button></div>
@@ -536,7 +541,7 @@ function biaslabHTML() {
       <div class="cls"><b style="font-family:var(--display);font-weight:400;font-size:1.1rem">클래스 1 · 사과</b><div class="chips">${chip('ra')}${chip('ga')}</div></div>
       <div class="cls"><b style="font-family:var(--display);font-weight:400;font-size:1.1rem">클래스 2 · 바나나</b><div class="chips">${chip('yb')}${chip('gb')}</div></div>
     </div>
-    <div class="lab-train"><button class="btn primary train">🏋️ 모델 학습하기</button><span class="tiny msg">보라색으로 켜진 사진만 학습해요.</span></div>
+    <div class="lab-train"><button class="btn primary train">🏋️ 학습하기</button><span class="tiny msg">보라색으로 켜진 사진만 학습해요.</span></div>
     <div class="lab-test" hidden><label class="f">학습한 모델에게 과일 네 가지를 보여 줬어요</label><div class="tests"></div><p class="verdict" style="margin-top:10px"></p></div>
   </div>`;
 }
@@ -645,7 +650,7 @@ function askName() {
 }
 function showCert() {
   const d = new Date();
-  const m = modal(`<div class="cert"><svg viewBox="0 0 120 120"><use href="#bot"/></svg>
+  const m = modal(`<div class="cert"><img src="img_bot.webp" alt="">
       <h2>수 료 증</h2><div class="who">${esc(S.name || '이름을 써 주세요')}</div>
       <p>위 학생은 <b>엔트리 AI 탐험대</b>의 미션 ${MISSIONS.length}개를 모두 마치고<br>인공지능을 바르게 이해하고 활용하는 탐험가가 되었기에 이 증서를 드립니다.</p>
       <p class="tiny">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일</p></div>
