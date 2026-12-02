@@ -401,6 +401,7 @@ table.plan-t{width:100%;border-collapse:collapse;font-size:.9rem}
 .tvcell.has{border-style:solid;border-color:rgba(59,224,176,.55);background:var(--mint-soft);color:var(--ink);cursor:zoom-in;transition:.15s}
 .tvcell.has:hover{transform:translateY(-2px);border-color:var(--gold)}
 .tvcell img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:8px;background:#fff}
+.tvcell.me{border-color:var(--gold);box-shadow:0 0 0 3px rgba(255,209,102,.2)}
 .tvbig{margin:0;display:grid;gap:6px}
 .tvbig img{width:100%;border-radius:12px;border:2px solid var(--line-2);background:#fff}
 .tvbig figcaption{display:flex;gap:10px;align-items:center;font-size:.95rem}

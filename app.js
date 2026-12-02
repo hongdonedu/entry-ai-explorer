@@ -200,6 +200,7 @@ function viewHome() {
         ${all ? '<button class="btn sun big" id="certBtn">🏅 수료증 보기</button>'
               : `<a class="btn sun big" href="#/m/${next.id}">${d ? '이어서 하기' : '탐험 시작하기'} · 미션 ${MISSIONS.indexOf(next) + 1}</a>`}
         <a class="btn" href="#/dict">🧩 AI 블록 사전</a>
+        ${API ? '<a class="btn" href="#/gallery">👀 우리 반 갤러리</a>' : ''}
       </div>
       ${S.name ? `<p class="who">🙂 ${esc(whoFull())} 대원</p>` : ''}
     </div>
@@ -320,7 +321,7 @@ function viewMission(m) {
     </div><img class="m-ico" src="${m.ic}" alt=""></header>
     <div class="talk"><img src="img_pose1.webp" alt="아이봇"><div class="bubble">${fmt(m.talk)}</div></div>
     ${m.body.map((b, si) => sectionHTML(m, b, si, no)).join('')}
-    ${capHTML()}
+    ${capHTML(m)}
     <section class="card finish" id="finish">${finishHTML(m)}</section>
     <div class="pager">${prev ? `<a class="btn small" href="#/m/${prev.id}">← ${esc(prev.title)}</a>` : '<span></span>'}${nx ? `<a class="btn small" href="#/m/${nx.id}">${esc(nx.title)} →</a>` : '<span></span>'}</div>`;
 
@@ -374,12 +375,12 @@ function viewMission(m) {
 }
 
 /* ───── 실습 화면 올리기 (Ctrl + V) ───── */
-function capHTML() {
+function capHTML(m) {
   return `<section class="card" id="capCard"><h3><span class="sec-no">📸</span>실습 화면 올리기</h3>
-    <p class="muted">방금 만든 화면을 캡처한 다음, 이 화면에서 <span class="ui">Ctrl</span> + <span class="ui">V</span> 를 눌러 붙여 넣으세요. 올려야 완료 도장을 받을 수 있고, 올린 화면은 선생님이 볼 수 있어요.</p>
+    <p class="muted">방금 만든 화면을 캡처한 다음, 이 화면에서 <span class="ui">Ctrl</span> + <span class="ui">V</span> 를 눌러 붙여 넣으세요. 올려야 완료 도장을 받을 수 있고, 올린 화면은 선생님과 우리 반 친구들이 볼 수 있어요.</p>
     <p class="tiny" style="margin:4px 0 10px">캡처하는 법: 윈도우는 Win + Shift + S, 크롬북은 Ctrl + Shift + 창 전환 키로 영역을 고르면 저절로 복사돼요.</p>
     <div class="drop" id="capDrop" tabindex="0"></div>
-    <div class="row" style="margin-top:10px"><label class="btn small">📁 파일로 올리기<input type="file" id="capFile" accept="image/*" hidden></label><button class="btn small" id="capDel" hidden>🗑️ 지우고 다시 올리기</button><button class="btn small sun" id="capRetry" hidden>📨 선생님께 다시 보내기</button><span class="tiny" id="capMsg"></span></div></section>`;
+    <div class="row" style="margin-top:10px"><label class="btn small">📁 파일로 올리기<input type="file" id="capFile" accept="image/*" hidden></label><button class="btn small" id="capDel" hidden>🗑️ 지우고 다시 올리기</button><button class="btn small sun" id="capRetry" hidden>📨 선생님께 다시 보내기</button>${API ? `<a class="btn small" href="#/gallery/${m.id}">👀 친구들 화면 보기</a>` : ''}<span class="tiny" id="capMsg"></span></div></section>`;
 }
 function mountCap(m, refresh) {
   const drop = $('#capDrop'), del = $('#capDel'), msg = $('#capMsg'), retry = $('#capRetry');
@@ -748,6 +749,51 @@ function viewDict() {
   draw();
 }
 
+/* ───── 우리 반 갤러리 (같은 반 친구들이 올린 실습 화면) ───── */
+function viewGallery(mid0) {
+  crumb('우리 반 갤러리', '친구들이 올린 실습 화면');
+  let mid = MAP[mid0] ? mid0 : (MISSIONS.slice().reverse().find(m => S.caps[m.id]) || MISSIONS[0]).id;
+  view.innerHTML = `
+    <header class="m-head" style="--pc:var(--p2)"><div><div class="eyebrow">함께 보기</div><h1>우리 반 갤러리</h1>
+      <p class="muted">${S.cls ? `6학년 ${esc(S.cls)}반` : '우리 반'} 친구들이 올린 실습 화면이에요. 친구 작품에서 배울 점을 찾아보고, 좋은 점을 말해 줘요.</p></div><img class="m-ico" src="ic_b1.webp" alt=""></header>
+    <section class="card">
+      <div class="row"><select id="glMid" style="width:auto;max-width:100%">${MISSIONS.map((ms, i) => `<option value="${ms.id}" ${ms.id === mid ? 'selected' : ''}>미션 ${i + 1}. ${esc(ms.title)}</option>`).join('')}</select>
+        <button class="btn small primary" id="glGo">🔄 새로 고침</button></div>
+      <div id="glOut" class="tv" style="margin-top:12px"></div>
+    </section>`;
+  const out = $('#glOut');
+  const load = async () => {
+    if (!API) { out.innerHTML = '<p class="tiny">선생님 서버가 연결되지 않아 갤러리를 볼 수 없어요.</p>'; return; }
+    if (!S.cls || !S.num) { out.innerHTML = '<p class="tiny">먼저 내 반과 번호를 등록해 주세요.</p>'; return; }
+    out.innerHTML = '<p class="tiny">불러오는 중…</p>';
+    try {
+      const r = await api({ a: 'class', cls: S.cls, num: S.num, mid });
+      if (!r.ok) throw new Error(r.error);
+      if (!$('#glOut') || out !== $('#glOut')) return;
+      const by = {};
+      r.items.forEach(it => { by[it.num] = it; });
+      out.innerHTML = `<p class="tiny">미션 ${MISSIONS.indexOf(MAP[mid]) + 1}. ${esc(MAP[mid].title)} · 올린 친구 ${r.items.length}명 (그림을 누르면 크게 보여요)</p><div id="glBig"></div>
+        <div class="tvgrid">${Array.from({ length: 30 }, (_, i) => { const it = by[i + 1], me = String(i + 1) === String(S.num); return it ? `<button class="tvcell has ${me ? 'me' : ''}" data-key="${esc(it.key)}"><img src="${esc(it.thumb)}" alt=""><span>${i + 1}번 ${esc(it.name)}${me ? ' (나)' : ''}</span></button>` : `<div class="tvcell ${me ? 'me' : ''}"><em>${i + 1}</em><span>${me ? '나 · 아직' : '아직'}</span></div>`; }).join('')}</div>`;
+    } catch (e) { out.innerHTML = `<p class="err">불러오지 못했어요. 인터넷을 확인하고 [새로 고침]을 눌러 주세요.</p>`; }
+  };
+  $('#glMid').onchange = e => { mid = e.target.value; load(); };
+  $('#glGo').onclick = load;
+  out.onclick = async e => {
+    const big = $('#glBig');
+    if (e.target.closest('[data-tvclose]')) { big.innerHTML = ''; return; }
+    const b = e.target.closest('[data-key]');
+    if (!b || !big) return;
+    big.innerHTML = '<p class="tiny">큰 그림을 불러오는 중…</p>';
+    try {
+      const r = await api({ a: 'peek', cls: S.cls, num: S.num, key: b.dataset.key });
+      if (!r.ok) throw new Error(r.error);
+      big.innerHTML = `<figure class="tvbig"><img src="${esc(r.img)}" alt=""><figcaption>${esc($('span', b).textContent)} <button class="btn small" data-tvclose>닫기</button></figcaption></figure>`;
+      big.scrollIntoView({ block: 'nearest' });
+    } catch (err) { big.innerHTML = '<p class="err">큰 그림을 불러오지 못했어요.</p>'; }
+  };
+  load();
+}
+
 /* ───── 이름, 수료증, 선생님 메뉴 ───── */
 function askLogin(first) {
   const opt = (n, cur, suf) => Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${String(cur) === String(i + 1) ? 'selected' : ''}>${i + 1}${suf}</option>`).join('');
@@ -762,7 +808,7 @@ function askLogin(first) {
     </div>
     <p class="err" id="lgErr"></p>
     <button class="btn sun big" id="lgOk">${first ? '탐험 시작! 🚀' : '저장하기'}</button>
-    <p class="tiny">진행 기록은 지금 쓰는 이 기기에 저장되고, 올린 실습 화면은 선생님께 전달돼요.</p>
+    <p class="tiny">진행 기록은 지금 쓰는 이 기기에 저장되고, 올린 실습 화면은 선생님과 우리 반 친구들이 볼 수 있어요.</p>
     ${first ? '' : '<button class="btn small" data-close>닫기</button>'}</div>`, false, first);
   const ok = () => {
     const c = $('#lgCls', m.el).value, n = $('#lgNum', m.el).value, nm = $('#lgName', m.el).value.trim();
@@ -821,6 +867,7 @@ function teacherPanel() {
       <li>모델 학습 데이터는 엔트리 서버에 저장되므로 얼굴 사진 등 개인정보는 넣지 않도록 지도해 주세요.</li>
       <li>미션 13(데이터분석)의 예측 모델도 엔트리 로그인이 필요합니다.</li>
       <li>학생이 올린 실습 화면은 반·번호·이름과 함께 선생님 구글 드라이브(미션별 폴더)와 구글 시트에 저장됩니다. 퀴즈·따라 하기 진행 기록은 학생 기기에만 저장되어 다른 기기에서는 이어지지 않습니다.</li>
+      <li>학생은 [우리 반 갤러리]에서 자기 반 친구들이 올린 화면을 미션별로 볼 수 있습니다. 다른 반 화면은 보이지 않습니다.</li>
     </ul>
     <h4>이 기기에 올린 실습 화면 · ${esc(who())}</h4>
     <div class="gal" id="gal"><p class="tiny">불러오는 중…</p></div>
@@ -887,12 +934,12 @@ function teacherPanel() {
 }
 
 /* ───── 길 찾기 ───── */
-const currentId = () => { const [a, b] = location.hash.replace(/^#\/?/, '').split('/'); return a === 'm' && MAP[b] ? b : a === 'dict' ? 'dict' : 'home'; };
+const currentId = () => { const [a, b] = location.hash.replace(/^#\/?/, '').split('/'); return a === 'm' && MAP[b] ? b : a === 'dict' ? 'dict' : a === 'gallery' ? 'gallery' : 'home'; };
 function route() {
   cleanups.splice(0).forEach(f => f());
   view.onclick = null;
   const id = currentId();
-  if (MAP[id]) viewMission(MAP[id]); else if (id === 'dict') viewDict(); else viewHome();
+  if (MAP[id]) viewMission(MAP[id]); else if (id === 'dict') viewDict(); else if (id === 'gallery') viewGallery(location.hash.split('/')[2]); else viewHome();
   buildNav(id);
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
   $('#content').scrollTop = 0;
