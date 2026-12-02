@@ -110,7 +110,8 @@ img{max-width:100%}
 b{color:#fff}
 input[type=text],input[type=password],textarea,select{width:100%;border:1.5px solid var(--line-2);border-radius:12px;padding:10px 13px;background:rgba(255,255,255,.08);font-size:1rem;color:var(--ink)}
 input::placeholder,textarea::placeholder{color:var(--ink-3)}
-select option{color:#111}
+select{color-scheme:dark}
+select option,select optgroup{color:#fff;background:#1d1756}
 textarea{resize:vertical;min-height:70px;line-height:1.5}
 label.f{display:block;font-size:.85rem;font-weight:700;color:var(--ink-2);margin-bottom:5px}
 
