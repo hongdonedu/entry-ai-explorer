@@ -15,7 +15,7 @@ const fmt = s => esc(s)
 const KEY = 'entry-ai-explorer-v1';
 let S = {};
 try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { S = {}; }
-S = Object.assign({ name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, sent: {}, plan: {}, big: false }, S);
+S = Object.assign({ name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, sent: {}, vids: {}, plan: {}, big: false }, S);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 저장을 못 해도 수업은 계속돼요 */ } };
 
 const MAP = Object.fromEntries(MISSIONS.map(m => [m.id, m]));
@@ -66,6 +66,39 @@ async function sendCap(mid) {
   if (!r.ok) throw new Error(r.error || '보내기 실패');
   S.sent[mid] = Date.now(); save();
   return true;
+}
+function posterOf(file) {
+  return new Promise(res => {
+    const url = URL.createObjectURL(file), v = document.createElement('video');
+    const fallback = () => { const c = document.createElement('canvas'); c.width = 240; c.height = 135; const g = c.getContext('2d'); g.fillStyle = '#261e6c'; g.fillRect(0, 0, 240, 135); g.font = '54px sans-serif'; g.textAlign = 'center'; g.fillText('🎬', 120, 88); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.7)); };
+    const t = setTimeout(fallback, 6000);
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.onloadeddata = () => { try { v.currentTime = Math.min(1, (v.duration || 2) / 2); } catch (e) { clearTimeout(t); fallback(); } };
+    v.onseeked = () => { clearTimeout(t); const c = document.createElement('canvas'); c.width = 240; c.height = Math.round((v.videoHeight || 135) * 240 / (v.videoWidth || 240)); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.6)); };
+    v.onerror = () => { clearTimeout(t); fallback(); };
+    v.src = url;
+  });
+}
+const readAsDataURL = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+/* 반 갤러리 칸: 같은 번호의 그림과 영상을 한 칸에 묶어요 */
+function galleryGrid(items, opt) {
+  const by = {};
+  items.forEach(it => { const b = by[it.num] = by[it.num] || { name: it.name }; if (/-v$/.test(it.key)) b.vid = it; else b.img = it; });
+  return `<div class="tvgrid">${Array.from({ length: 30 }, (_, i) => {
+    const b = by[i + 1], me = opt.me && String(i + 1) === String(opt.me);
+    if (!b) return `<div class="tvcell ${me ? 'me' : ''}"><em>${i + 1}</em><span>${me ? '나 · 아직' : '아직'}</span></div>`;
+    const label = `${i + 1}번 ${esc(b.name)}${me ? ' (나)' : ''}`, main = b.img || b.vid;
+    return `<div class="tvcell has ${me ? 'me' : ''}"><button class="tvthumb" data-key="${esc(main.key)}" data-label="${label}"><img src="${esc(main.thumb)}" alt="">${b.img ? '' : '<i class="play">▶</i>'}</button>
+      <span>${label}</span>${b.img && b.vid ? `<button class="btn small vbtn" data-key="${esc(b.vid.key)}" data-label="${label}">🎬 영상 보기</button>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+async function showBig(box, r, label, key) {
+  if (r.video || /-v$/.test(key || '')) {
+    const src = r.video || String(r.img).replace(/^data:[^;]+;/, 'data:video/mp4;');
+    const blob = await (await fetch(src)).blob();
+    box.innerHTML = `<figure class="tvbig"><video controls autoplay src="${URL.createObjectURL(blob)}"></video><figcaption>🎬 ${label} <button class="btn small" data-tvclose>닫기</button></figcaption></figure>`;
+  } else box.innerHTML = `<figure class="tvbig"><img src="${esc(r.img)}" alt=""><figcaption>${label} <button class="btn small" data-tvclose>닫기</button></figcaption></figure>`;
+  box.scrollIntoView({ block: 'nearest' });
 }
 async function flushSends() { for (const m of MISSIONS) if (pendingSend(m.id)) { try { await sendCap(m.id); } catch (e) { /* 다음에 다시 보내요 */ } } }
 
@@ -239,7 +272,7 @@ function leftOf(m) {
     if (b.t === 'steps') b.items.forEach((_, i) => { if (!S.steps[`${m.id}.${si}.${i}`]) steps++; });
     if (b.t === 'quiz') b.items.forEach((_, i) => { if (!S.quiz[`${m.id}.${si}.${i}`]) quiz++; });
   });
-  return { steps, quiz, cap: S.caps[m.id] ? 0 : 1 };
+  return { steps, quiz, cap: (S.caps[m.id] || S.vids[m.id]) ? 0 : 1 };
 }
 function finishHTML(m) {
   const idx = MISSIONS.indexOf(m), nx = MISSIONS[idx + 1];
@@ -250,7 +283,7 @@ function finishHTML(m) {
   const l = leftOf(m), rest = [];
   if (l.steps) rest.push(`따라 하기 ${l.steps}개`);
   if (l.quiz) rest.push(`퀴즈 ${l.quiz}개`);
-  if (l.cap) rest.push('실습 화면 올리기');
+  if (l.cap) rest.push('실습 화면(또는 영상) 올리기');
   return `<h3 style="justify-content:center">🏁 미션 마무리</h3>
     <p class="left">${rest.length ? `아직 남은 것: <b>${rest.join(', ')}</b>` : '모두 해냈어요! 도장을 받아요.'}</p>
     <button class="btn sun big" data-finish ${rest.length ? 'disabled' : ''}>완료 도장 받기 ✅</button>`;
@@ -380,7 +413,7 @@ function capHTML(m) {
     <p class="muted">방금 만든 화면을 캡처한 다음, 이 화면에서 <span class="ui">Ctrl</span> + <span class="ui">V</span> 를 눌러 붙여 넣으세요. 올려야 완료 도장을 받을 수 있고, 올린 화면은 선생님과 우리 반 친구들이 볼 수 있어요.</p>
     <p class="tiny" style="margin:4px 0 10px">캡처하는 법: 윈도우는 Win + Shift + S, 크롬북은 Ctrl + Shift + 창 전환 키로 영역을 고르면 저절로 복사돼요.</p>
     <div class="drop" id="capDrop" tabindex="0"></div>
-    <div class="row" style="margin-top:10px"><label class="btn small">📁 파일로 올리기<input type="file" id="capFile" accept="image/*" hidden></label><button class="btn small" id="capDel" hidden>🗑️ 지우고 다시 올리기</button><button class="btn small sun" id="capRetry" hidden>📨 선생님께 다시 보내기</button>${API ? `<a class="btn small" href="#/gallery/${m.id}">👀 친구들 화면 보기</a>` : ''}<span class="tiny" id="capMsg"></span></div></section>`;
+    <div class="row" style="margin-top:10px"><label class="btn small">📁 파일로 올리기<input type="file" id="capFile" accept="image/*" hidden></label><button class="btn small" id="capDel" hidden>🗑️ 지우고 다시 올리기</button><button class="btn small sun" id="capRetry" hidden>📨 선생님께 다시 보내기</button>${API ? '<label class="btn small vid-up">🎬 영상 올리기<input type="file" id="vidFile" accept="video/*" hidden></label>' : ''}${API ? `<a class="btn small" href="#/gallery/${m.id}">👀 친구들 화면 보기</a>` : ''}<span class="tiny" id="capMsg"></span></div>${API ? '<p class="tiny" id="vidMsg" style="margin-top:8px">🎬 작품이 움직이는 모습은 화면 녹화(크롬북: Ctrl + Shift + 창 전환 키 → 녹화)로 찍어 [영상 올리기]로 보낼 수 있어요. 20MB까지 올라가요.</p>' : ''}</section>`;
 }
 function mountCap(m, refresh) {
   const drop = $('#capDrop'), del = $('#capDel'), msg = $('#capMsg'), retry = $('#capRetry');
@@ -432,6 +465,23 @@ function mountCap(m, refresh) {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); };
+  const vf = $('#vidFile'), vmsg = $('#vidMsg');
+  const vdraw = () => { if (vmsg && S.vids[m.id]) vmsg.innerHTML = '🎬 영상을 선생님께 보냈어요 ✓ 다시 올리면 새 영상으로 바뀌어요.'; };
+  if (vf) vf.onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    if (!/^video\//.test(f.type)) { toast('영상 파일만 올릴 수 있어요.'); return; }
+    if (f.size > 20 * 1024 * 1024) { toast('영상이 너무 커요. 20MB 이하로 짧게 녹화해 주세요.'); return; }
+    if (!S.cls || !S.num || !S.name) { askLogin(true); return; }
+    vmsg.textContent = '🎬 영상을 선생님께 보내는 중… 창을 닫지 말고 잠깐 기다려 주세요.';
+    try {
+      const [vid, thumb] = await Promise.all([readAsDataURL(f), posterOf(f)]);
+      const r = await api({ a: 'up', cls: S.cls, num: S.num, name: S.name, mid: m.id, vid, thumb });
+      if (!r.ok) throw new Error(r.error);
+      S.vids[m.id] = Date.now(); save(); vdraw(); refresh(); toast('영상을 올렸어요! 🎬');
+    } catch (err) { vmsg.textContent = '영상을 보내지 못했어요. 인터넷을 확인하고 다시 올려 주세요. (' + ((err && err.message) || err) + ')'; }
+  };
+  vdraw();
   del.onclick = async () => { try { await DB.del(m.id); } catch (e) { /* 넘어가요 */ } delete S.caps[m.id]; delete S.sent[m.id]; save(); await draw(); refresh(); };
   draw();
 }
@@ -770,10 +820,8 @@ function viewGallery(mid0) {
       const r = await api({ a: 'class', cls: S.cls, num: S.num, mid });
       if (!r.ok) throw new Error(r.error);
       if (!$('#glOut') || out !== $('#glOut')) return;
-      const by = {};
-      r.items.forEach(it => { by[it.num] = it; });
-      out.innerHTML = `<p class="tiny">미션 ${MISSIONS.indexOf(MAP[mid]) + 1}. ${esc(MAP[mid].title)} · 올린 친구 ${r.items.length}명 (그림을 누르면 크게 보여요)</p><div id="glBig"></div>
-        <div class="tvgrid">${Array.from({ length: 30 }, (_, i) => { const it = by[i + 1], me = String(i + 1) === String(S.num); return it ? `<button class="tvcell has ${me ? 'me' : ''}" data-key="${esc(it.key)}"><img src="${esc(it.thumb)}" alt=""><span>${i + 1}번 ${esc(it.name)}${me ? ' (나)' : ''}</span></button>` : `<div class="tvcell ${me ? 'me' : ''}"><em>${i + 1}</em><span>${me ? '나 · 아직' : '아직'}</span></div>`; }).join('')}</div>`;
+      const cnt = new Set(r.items.map(it => it.num)).size;
+      out.innerHTML = `<p class="tiny">미션 ${MISSIONS.indexOf(MAP[mid]) + 1}. ${esc(MAP[mid].title)} · 올린 친구 ${cnt}명 (그림을 누르면 크게, ▶는 영상이에요)</p><div id="glBig"></div>${galleryGrid(r.items, { me: S.num })}`;
     } catch (e) { out.innerHTML = `<p class="err">불러오지 못했어요. 인터넷을 확인하고 [새로 고침]을 눌러 주세요.</p>`; }
   };
   $('#glMid').onchange = e => { mid = e.target.value; load(); };
@@ -783,13 +831,12 @@ function viewGallery(mid0) {
     if (e.target.closest('[data-tvclose]')) { big.innerHTML = ''; return; }
     const b = e.target.closest('[data-key]');
     if (!b || !big) return;
-    big.innerHTML = '<p class="tiny">큰 그림을 불러오는 중…</p>';
+    big.innerHTML = '<p class="tiny">불러오는 중…</p>';
     try {
       const r = await api({ a: 'peek', cls: S.cls, num: S.num, key: b.dataset.key });
       if (!r.ok) throw new Error(r.error);
-      big.innerHTML = `<figure class="tvbig"><img src="${esc(r.img)}" alt=""><figcaption>${esc($('span', b).textContent)} <button class="btn small" data-tvclose>닫기</button></figcaption></figure>`;
-      big.scrollIntoView({ block: 'nearest' });
-    } catch (err) { big.innerHTML = '<p class="err">큰 그림을 불러오지 못했어요.</p>'; }
+      await showBig(big, r, b.dataset.label, b.dataset.key);
+    } catch (err) { big.innerHTML = '<p class="err">불러오지 못했어요.</p>'; }
   };
   load();
 }
@@ -883,10 +930,8 @@ function teacherPanel() {
       try {
         const r = await api({ a: 'list', pin: teacherPin, cls, mid });
         if (!r.ok) throw new Error(r.error);
-        const by = {};
-        r.items.forEach(it => { by[it.num] = it; });
-        tvOut.innerHTML = `<p class="tiny">6학년 ${cls}반 · ${MISSIONS.indexOf(MAP[mid]) + 1}. ${esc(MAP[mid].title)} · 올린 학생 ${r.items.length}명 (그림을 누르면 크게 보여요)</p><div id="tvBig"></div>
-          <div class="tvgrid">${Array.from({ length: 30 }, (_, i) => { const it = by[i + 1]; return it ? `<button class="tvcell has" data-key="${esc(it.key)}"><img src="${esc(it.thumb)}" alt=""><span>${i + 1}번 ${esc(it.name)}</span></button>` : `<div class="tvcell"><em>${i + 1}</em><span>아직</span></div>`; }).join('')}</div>`;
+        const cnt = new Set(r.items.map(it => it.num)).size;
+        tvOut.innerHTML = `<p class="tiny">6학년 ${cls}반 · ${MISSIONS.indexOf(MAP[mid]) + 1}. ${esc(MAP[mid].title)} · 올린 학생 ${cnt}명 (그림을 누르면 크게, ▶는 영상이에요)</p><div id="tvBig"></div>${galleryGrid(r.items, {})}`;
       } catch (e) { fail(e); }
     };
     $('#tvBoard', m.el).onclick = async () => {
@@ -897,7 +942,7 @@ function teacherPanel() {
         if (!r.ok) throw new Error(r.error);
         const has = {}, names = {};
         r.items.forEach(it => { has[it.num + '|' + it.mid] = 1; names[it.num] = it.name; });
-        tvOut.innerHTML = `<p class="tiny">6학년 ${cls}반 현황판 · ● 는 실습 화면을 올린 미션이에요.</p><div style="overflow:auto"><table class="board"><tr><th>번호</th><th>이름</th>${MISSIONS.map((_, i) => `<th title="${esc(MISSIONS[i].title)}">${i + 1}</th>`).join('')}<th>합계</th></tr>
+        tvOut.innerHTML = `<p class="tiny">6학년 ${cls}반 현황판 · ● 는 실습 화면이나 영상을 올린 미션이에요.</p><div style="overflow:auto"><table class="board"><tr><th>번호</th><th>이름</th>${MISSIONS.map((_, i) => `<th title="${esc(MISSIONS[i].title)}">${i + 1}</th>`).join('')}<th>합계</th></tr>
           ${Array.from({ length: 30 }, (_, i) => { const n = i + 1, cnt = MISSIONS.filter(ms => has[n + '|' + ms.id]).length; return `<tr class="${names[n] ? '' : 'none'}"><td>${n}</td><td>${esc(names[n] || '')}</td>${MISSIONS.map(ms => `<td>${has[n + '|' + ms.id] ? '<i>●</i>' : ''}</td>`).join('')}<td>${cnt || ''}</td></tr>`; }).join('')}</table></div>`;
       } catch (e) { fail(e); }
     };
@@ -906,12 +951,11 @@ function teacherPanel() {
       if (e.target.closest('[data-tvclose]')) { big.innerHTML = ''; return; }
       const b = e.target.closest('[data-key]');
       if (!b || !big) return;
-      big.innerHTML = '<p class="tiny">큰 그림을 불러오는 중…</p>';
+      big.innerHTML = '<p class="tiny">불러오는 중…</p>';
       try {
         const r = await api({ a: 'full', pin: teacherPin, key: b.dataset.key });
         if (!r.ok) throw new Error(r.error);
-        big.innerHTML = `<figure class="tvbig"><img src="${esc(r.img)}" alt=""><figcaption>${esc($('span', b).textContent)} <button class="btn small" data-tvclose>닫기</button></figcaption></figure>`;
-        big.scrollIntoView({ block: 'nearest' });
+        await showBig(big, r, b.dataset.label, b.dataset.key);
       } catch (err) { big.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
     };
   }
@@ -929,7 +973,7 @@ function teacherPanel() {
   let armed = false;
   $('#resetBtn', m.el).onclick = e => {
     if (!armed) { armed = true; e.target.textContent = '정말 지울까요? 한 번 더 누르면 지워져요'; return; }
-    S = { name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, sent: {}, plan: {}, big: S.big }; save(); DB.clear().catch(() => {}); m.close(); route(); toast('진행 기록을 지웠어요.'); askLogin(true);
+    S = { name: '', cls: '', num: '', steps: {}, quiz: {}, done: {}, caps: {}, sent: {}, vids: {}, plan: {}, big: S.big }; save(); DB.clear().catch(() => {}); m.close(); route(); toast('진행 기록을 지웠어요.'); askLogin(true);
   };
 }
 
